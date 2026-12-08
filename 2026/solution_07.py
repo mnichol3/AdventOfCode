@@ -1,5 +1,7 @@
 """Advent of Code 2026 - Day 07 Parts 1 and 2."""
 import re
+from collections import defaultdict, deque
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +13,8 @@ PATTERN = re.compile(
     r"|between (?P<a>\w+) and (?P<b>\w+)"
     r")$"
 )
+
+Equation = tuple[dict[str, Fraction], Fraction]
 
 
 class Solution:
@@ -27,7 +31,7 @@ class Solution:
         f_path = Path(__file__).parent / "input" / "input_07.txt"
         lines = Path(f_path).read_text(encoding="utf-8").strip().splitlines()
 
-        instructions = {}
+        out = {}
         for line in lines:
             m = PATTERN.match(line)
 
@@ -35,23 +39,43 @@ class Solution:
                 raise ValueError(f"unrecognised line: {line!r}")
 
             if m["x"] is not None:
-                instructions[m["name"]] = ("at", int(m["x"]), int(m["y"]))
+                out[m["name"]] = ("at", int(m["x"]), int(m["y"]))
             elif m["ref"] is not None:
-                instructions[m["name"]] = (
+                out[m["name"]] = (
                     "from",  m["ref"], int(m["dx"]), int(m["dy"]))
             else:
-                instructions[m["name"]] = ("between", m["a"], m["b"])
+                out[m["name"]] = ("between", m["a"], m["b"])
 
-        return instructions
+        return out
 
     @classmethod
-    def part_1(cls, instructions: dict[str, tuple]) -> tuple[int, int]:
-        """Solution to Part 1.
+    def read_input2(cls) -> list[tuple]:
+        """Read puzzle input and return as a list of tuples.
 
-        Parameters
-        ----------
-        instructions: dict[str, tuple]
-            Parsed puzzle input.
+        Returns
+        -------
+        list[tuple]
+        """
+        f_path = Path(__file__).parent / "input" / "input_07.txt"
+        lines = Path(f_path).read_text(encoding="utf-8").strip().splitlines()
+
+        out = []
+        for line in lines:
+            m = PATTERN.match(line)
+
+            if m["x"] is not None:
+                out.append(("at", m["name"], int(m["x"]), int(m["y"])))
+            elif m["ref"] is not None:
+                out.append(
+                    ("from", m["name"], m["ref"], int(m["dx"]), int(m["dy"])))
+            else:
+                out.append(("between", m["name"], m["a"], m["b"]))
+
+        return out
+
+    @classmethod
+    def part_1(cls) -> tuple[int, int]:
+        """Solution to Part 1.
 
         Returns
         -------
@@ -114,6 +138,21 @@ class Solution:
         - SHOVEL: We know the absolute positions of all over locations,
           including the two needed to find SHOVEL (F and C).
         """
+        def get_path(instr: tuple[Any]) -> list[Any]:
+            """Get path components from a path instruction.
+
+            If `instr` is not a path instruction, return an empty list.
+            """
+            if instr[0] == "at":
+                return []
+
+            if instr[0] == "from":
+                return [instr[1]]
+
+            return [instr[1], instr[2]]
+
+        instructions = Solution.read_input()
+
         target = "SHOVEL"
 
         pos = {}
@@ -149,15 +188,10 @@ class Solution:
         return int(tgt_x), int(tgt_y)
 
     @classmethod
-    def part_2(cls, instructions: dict[str, tuple]) -> tuple[int, int]:
+    def part_2(cls) -> tuple[int, int]:
         """Solution to Part 2.
 
         Find the coordinate of the X.
-
-        Parameters
-        ----------
-        instructions: dict[str, tuple]
-            Parsed puzzle input.
 
         Returns
         -------
@@ -167,26 +201,208 @@ class Solution:
         Breakdown
         ---------
         We need to resolve all locations in order to try to get to X.
+        This one was hard.
+        Convert instructions into systems of equations, row reduce, and solve.
         """
         target = "X"
+        instructions = Solution.read_input2()
+
+        comp, names = get_components(instructions, target)
+        result: list[Fraction] = []
+
+        for axis in (0, 1):
+            done, pivots = gauss_jordan(equations(comp, axis), sorted(names))
+            if target not in pivots:
+                raise ValueError(f"{target} is not pinned down")
+
+            coeffs, value = done[pivots[target]]
+            if len(coeffs) != 1:
+                raise ValueError(f"{target} is not pinned down: {coeffs}")
+
+            result.append(value)
+
+        return int(result[0]), int(result[1])
 
 
-def get_path(instr: tuple[Any]) -> list[Any]:
+def get_path_pt2(instr: tuple[Any]) -> list[Any]:
     """Get path components from a path instruction.
 
     If `instr` is not a path instruction, return an empty list.
     """
     if instr[0] == "at":
-        return []
-
-    if instr[0] == "from":
         return [instr[1]]
 
-    return [instr[1], instr[2]]
+    if instr[0] == "from":
+        return [instr[1], instr[2]]
+
+    return [instr[1], instr[2], instr[3]]
+
+
+def get_components(
+   instrs: list[tuple],
+   target: str
+) -> tuple[list[tuple], set[str]]:
+    """Collect every instruction connected to `target`.
+
+    Two names are connected if they appear in the same instruction. The
+    search follows these links in both directions.
+
+    Parameters
+    ----------
+    instrs : list of tuple
+        All parsed instructions.
+    target : str
+        The name to start from.
+
+    Returns
+    -------
+    comp : list of tuple
+        The connected instructions, in input order.
+    names : set of str
+        Every name mentioned by those instructions.
+    """
+    by_name = defaultdict(list)
+
+    for i, ins in enumerate(instrs):
+        for n in get_path_pt2(ins):
+            by_name[n].append(i)
+
+    seen_n = {target}
+    seen_i = set()
+    q = deque([target])
+
+    while q:
+        n = q.popleft()
+        for i in by_name[n]:
+            if i not in seen_i:
+                seen_i.add(i)
+                for m in get_path_pt2(instrs[i]):
+                    if m not in seen_n:
+                        seen_n.add(m)
+                        q.append(m)
+
+    return [instrs[i] for i in sorted(seen_i)], seen_n
+
+
+def equations(comp: list[tuple], axis: int) -> list[Equation]:
+    """Convert instructions into linear equations for one axis.
+
+    Parameters
+    ----------
+    comp : list of tuple
+        The instructions to convert.
+    axis : int
+        0 for x-coordinates, 1 for y-coordinates.
+
+    Returns
+    -------
+    list of Equation
+        One sparse equation per instruction:
+
+        - N is at a,b           ->  N = a
+        - N is dx,dy from R     ->  N - R = dx
+        - N is between A and B  ->  2N - A - B = 0
+    """
+    eqs = []
+
+    for ins in comp:
+        if ins[0] == "at":
+            eqs.append(({ins[1]: Fraction(1)}, Fraction(ins[2 + axis])))
+        elif ins[0] == "from":
+            eqs.append((
+                {
+                    ins[1]: Fraction(1),
+                    ins[2]: Fraction(-1)
+                },
+                Fraction(ins[3 + axis]))
+            )
+        else:
+            row = defaultdict(Fraction)
+            row[ins[1]] += 2
+            row[ins[2]] -= 1
+            row[ins[3]] -= 1
+            eqs.append(({k: v for k, v in row.items() if v}, Fraction(0)))
+
+    return eqs
+
+
+def gauss_jordan(
+    eqs: list[Equation],
+    order: list[str]
+) -> tuple[list[Equation], dict[str, int]]:
+    """Reduce a sparse linear system to reduced row echelon form.
+
+    Parameters
+    ----------
+    eqs : list of Equation
+        The equations to reduce.
+    order : list of str
+        The order in which to choose pivot variables.
+
+    Returns
+    -------
+    done : list of Equation
+        The reduced pivot rows. Each has a coefficient of 1 on its pivot
+        variable and 0 on every other pivot variable.
+    pivots : dict of str to int
+        Maps each pivot variable to its row index in `done`. Variables
+        with no entry are free.
+
+    Raises
+    ------
+    ValueError
+        If the equations contradict each other.
+    """
+    rows = [(dict(c), r) for c, r in eqs]
+    done = []
+    pivots = {}
+
+    for var in order:
+        idx = next((i for i, (c, _) in enumerate(rows) if c.get(var)), None)
+        if idx is None:
+            # free variable
+            continue
+
+        c, r = rows.pop(idx)
+        p = c[var]
+        c = {k: v / p for k, v in c.items()}  # make the pivot 1
+        r = r / p
+
+        def eliminate(row: Equation) -> Equation:
+            """
+            Subtract a multiple of the pivot row to clear `var` from `row`.
+            """
+            rc, rr = row
+            f = rc.get(var)
+            if not f:
+                return row
+
+            new = dict(rc)
+            for k, v in c.items():
+                nv = new.get(k, 0) - f * v
+                if nv:
+                    new[k] = nv
+                else:
+                    # keep rows sparse
+                    new.pop(k, None)
+
+            return new, rr - f * r
+
+        rows = [eliminate(x) for x in rows]
+        done = [eliminate(x) for x in done]
+
+        done.append((c, r))
+
+        pivots[var] = len(done) - 1
+
+    for c, r in rows:
+        # leftover rows have the form 0 = r
+        if not c and r != 0:
+            raise ValueError("instructions contradict each other")
+
+    return done, pivots
 
 
 if __name__ == "__main__":
-    puzzle_input = Solution.read_input()
-
-    print(f"Solution to part 1: {Solution.part_1(puzzle_input)}")
-    print(f"Solution to part 2: {Solution.part_2(puzzle_input)}")
+    print(f"Solution to part 1: {Solution.part_1()}")
+    print(f"Solution to part 2: {Solution.part_2()}")
