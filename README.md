@@ -4,7 +4,7 @@
 
 | Week 1             | Week 2                                              |
 | ------------------ | --------------------------------------------------- |
-| Day 1 :star::star: | Day 8 &nbsp;                                        |
+| Day 1 :star::star: | Day 8 &nbsp; :star::star:                           |
 | Day 2 :star::star: | Day 9 &nbsp;                                        |
 | Day 3 :star::star: | Day 10                                              |
 | Day 4 :star::star: | Day 11                                              |
